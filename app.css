@@ -151,3 +151,8 @@ textarea { resize: vertical; }
 .ppa-user .ppa-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .ppa-user .ppa-row input { max-width: 240px; }
 .ppa-user-off { opacity: .6; }
+
+/* chat footer and step links (RUN_EXPLORER_CHAT) */
+.ppa-meta { margin: 2px 0 4px; font-size: 11px; color: var(--ppa-muted); }
+.ppa-steplink { display: inline-block; margin: 0 2px; padding: 0 8px; font-size: 12px; vertical-align: baseline; }
+.ppa-drawer textarea { resize: vertical; }

@@ -52,6 +52,13 @@
       return sg(v) + "\u00a3" + nf(a / 1e9, 1) + "bn";
     },
     dec1: function (v) { return nf(v, 1); },
+    bn0: function (v) { return sg(v) + "\u00a3" + NF.format(Math.round(Math.abs(v) / 1000)) + "bn"; },
+    bn1: function (v) { return sg(v) + "\u00a3" + nf(Math.abs(v) / 1000, 1) + "bn"; },
+    pct1t: function (v) { return sg(v) + nf(Math.abs(v) * 100, 1).replace(/\.0$/, "") + "%"; },
+    x2: function (v) { return nf(v, 2) + "\u00d7"; },
+    num3: function (v) { return String(Math.round(v * 1000) / 1000); },
+    bps1: function (v) { return nf(v, 1); },
+    mb: function (v) { return fmtM(v); },
     gbp0: function (v) { return sg(v) + "\u00a3" + NF.format(Math.abs(Math.round(v))); },
     x1: function (v) { return nf(v, 1) + "\u00d7"; },
     text: function (v) { return String(v); }
@@ -110,6 +117,17 @@
   }
   function T() { return D.texts; }
   function tx(path) { var o = D.texts, p = path.split("."); for (var i = 0; i < p.length; i++) { if (o == null) return ""; o = o[p[i]]; } return o == null ? "" : o; }
+
+  // Comment pins are stored against a story step number and the release they were made on. texts.step_remap says which steps moved when a step was inserted:
+  // a target made on a release earlier than before_release, at step from_step or later, opens the step shift places on.
+  function relNum(r) { var m = /^v(\d+)\.(\d+)(?:\.(\d+))?/.exec(r || ""); return m ? [+m[1], +m[2], +(m[3] || 0)] : null; }
+  function relBefore(a, b) { for (var i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] < b[i]; } return false; }
+  function mapStep(release, n) {
+    n = +n;
+    if (!D) return n;
+    var r = T().step_remap, a = relNum(release), b = r ? relNum(r.before_release) : null;
+    return (r && a && b && n >= r.from_step && relBefore(a, b)) ? n + r.shift : n;
+  }
 
   // ------------------------------------------------------------------ dimensions
   function byId(arr) { var m = {}; arr.forEach(function (x) { m[x.id] = x; }); return m; }
@@ -410,8 +428,11 @@
   function plainEN(a) {
     var id = a.assumption_id, rules = D.texts.assumption_plain || [];
     var P = (id.match(/-P(\d\d)/) || [])[1], B = (id.match(/-B(\d)\b/) || [])[1], Sg = (id.match(/-S(\d)\b/) || [])[1];
-    var prod = P ? DIMS.product.name(+P) : "", band = B ? D.dims.bands.filter(function (b) { return b.id == B; })[0].name : "";
-    var seg = Sg ? DIMS.segment.name(+Sg) : "", line = (id.match(/-(BANK|WM|ADV|TAX|TE)$/) || [])[1];
+    var SL = (id.match(/^BR-LIQ-S(\d)$/) || [])[1];   // BR-LIQ-S1 to S6 are the six cash-share cuts below GBP 3m: S is a wealth cut here, not a segment
+    if (SL) { Sg = null; B = null; }
+    if (/^LEAF-/.test(id)) { B = null; Sg = null; }   // a leaf id (A3, B1) is not a band; the description already names the band
+    var prod = P && D.dims.products.some(function (x) { return x.id === +P; }) ? DIMS.product.name(+P) : "", band = SL ? (D.dims.cash_units || {})["S" + SL] || "" : B ? D.dims.bands.filter(function (b) { return b.id == B; })[0].name : "";
+    var seg = Sg && D.dims.segments.some(function (x) { return x.id === +Sg; }) ? DIMS.segment.name(+Sg) : "", line = (id.match(/-(BANK|WM|ADV|TAX|TE)$/) || [])[1];
     var cn = +a.central, ex = { per1000: nf(cn * 1000, 1), rest: hv(a, 1 - cn), base: ((a.unit || "").match(/share of (.+)/) ? (D.texts.unit_base[(a.unit.match(/share of (.+)/))[1]] || a.unit.match(/share of (.+)/)[1]) : ""), V: hv(a, a.central), prod: prod, band: band, seg: seg, line: line ? lc(DIMS.line.name(line)) : "", desc: a.description, c: a.central,
       low: hv(a, a.low), high: hv(a, a.high), prov: (a.description.split(":")[0] || "").replace(/\s*\(.*\)/, "") };
     if (a.central === "" && !/METHOD|NOTE/.test(id)) return fill(tx("assumption_not_set"), "central", ex);
@@ -515,9 +536,15 @@
         (lo != null ? '<div class="w" style="left:' + W(lo) + "%;width:" + Math.max(W(hi) - W(lo), 0.5) + '%"></div>' : "") + "</div></div>";
     }).join("");
   }
-  function cellText(c, f) {
+  // a cell is a number (formatted by its column), a string, a [low, high] pair, or {v, f}: a number with its own formatter (rows of one table can mix units)
+  function cellText(c, f, sc) {
     if (c == null) return "\u2013";
+    if (f === "fill") return esc(fill(c, sc));
+    if (f === "str") return esc(c);
+    if (f === "tag") return '<span class="pp-tag t-' + esc(c) + '">' + esc(tx("walk_tags." + c)) + "</span>";
+    if (f === "note") return '<small class="pp-src">' + esc(c) + "</small>";
     if (Array.isArray(c)) return fmtv(f, c[0]) + "\u2013" + fmtv(f, c[1]);
+    if (typeof c === "object") return c.v == null ? "\u2013" : fmtv(c.f, c.v);
     if (typeof c === "string") return esc(c);
     return fmtv(f, c);
   }
@@ -526,20 +553,57 @@
     var rowsOf = function (r) { return tb.scen ? r.v[sc] : r.v; };
     if (heat) tb.rows.forEach(function (r) { r.v.forEach(function (x) { if (x != null && x > max) max = x; }); });
     var heads = (tt.cols || []).slice();
-    var H = cols.map(function (c, i) { return c.head ? (SCEN_LABEL[c.head] || c.head) : heads[i] || ""; });
+    var H = cols.map(function (c, i) { return c.head ? (SCEN_LABEL[c.head] || c.head) : fill(heads[i] || "", sc); });
+    var txtCol = cols.map(function (c) { return c.f === "fill" || c.f === "note" ? "txt" : c.f === "str" ? "stx" : ""; });
+    var wy = tb.why != null ? tb.why : -1;   // a column whose text is folded under the row label instead of standing in its own column
     var head = "<tr><th>" + esc(tt.first || "") + "</th>" + H.map(function (hd, i) {
-      return "<th" + an("t:" + name + ":c:" + i, hd) + ">" + esc(hd) + "</th>";
+      return i === wy ? "" : "<th" + an("t:" + name + ":c:" + i, hd) + ">" + esc(hd) + "</th>";
     }).join("") + "</tr>";
     var body = tb.rows.filter(function (r) { return !only || only.indexOf(r.label) >= 0; }).map(function (r) {
       var lab = (tt.rows && tt.rows[r.label]) || (r.label === "total" ? tx("total_label") : r.label), v = rowsOf(r);
-      return "<tr" + (r.tot ? ' class="tot"' : "") + "><td" + (r.sub ? ' class="sub"' : "") + an("t:" + name + ":r:" + r.label, lab) + ">" + esc(lab) + (r.note && tt.show_notes ? '<small class="pp-src"> ' + esc(r.note) + "</small>" : "") + "</td>" +
+      var rcls = (r.tot ? " tot" : "") + (r.mark ? " mark" : "") + (r.tag && !tt.tags ? " w-" + r.tag : "");
+      var pill = r.tag && tt.tags && tt.tags[r.tag] ? ' <span class="pp-tag t-' + esc(r.tag) + '">' + esc(fill(tt.tags[r.tag], sc)) + "</span>" : "";
+      return "<tr" + (rcls ? ' class="' + rcls.trim() + '"' : "") + (r.step ? ' data-step="' + esc(r.step) + '"' : "") + "><td" + (r.sub ? ' class="sub"' : "") + an("t:" + name + ":r:" + r.label, lab) + ">" + esc(lab) + pill + (r.note && tt.show_notes ? '<small class="pp-src"> ' + esc(r.note) + "</small>" : "") + (wy >= 0 && v[wy] ? '<small class="pp-why-line"' + an("t:" + name + ":r:" + r.label + ":" + wy, lab + " \u00b7 " + H[wy]) + ">" + esc(fill(v[wy], sc)) + "</small>" : "") + "</td>" +
         v.map(function (x, i) {
+          if (i === wy) return "";
           var st = "";
           if (heat) st = x == null || x < 5 ? "" : ' style="background:color-mix(in srgb,var(--pp-forest) ' + Math.round(Math.sqrt(x / max) * 50) + '%,transparent)"';
-          return "<td" + st + an("t:" + name + ":r:" + r.label + ":" + i, lab + " \u00b7 " + H[i]) + ">" + (heat && (x == null || x < 5) ? "\u2013" : cellText(x, cols[i].f)) + "</td>";
+          return "<td" + (txtCol[i] ? ' class="' + txtCol[i] + '"' : "") + st + an("t:" + name + ":r:" + r.label + ":" + i, lab + " \u00b7 " + H[i]) + ">" + (heat && (x == null || x < 5) ? "\u2013" : cellText(x, cols[i].f, sc)) + "</td>";
         }).join("") + "</tr>";
     }).join("");
-    return '<div class="pp-mini"><table><thead>' + head + "</thead><tbody>" + body + "</tbody></table></div>" + (tt.note ? '<p class="pp-src pp-tnote">' + esc(cap(fill(tt.note, sc))) + "</p>" : "");
+    var meta = tb.meta ? '<p class="pp-src pp-tnote pp-meta">' + esc(tx("table_meta.evidence")) + ": " + esc(tb.meta.evidence) + " \u00b7 " + esc(tx("table_meta.source")) + ": " + esc(tb.meta.source) + "</p>" : "";
+    return '<div class="pp-mini"><table><thead>' + head + "</thead><tbody>" + body + "</tbody></table></div>" + (tt.note ? '<p class="pp-src pp-tnote">' + esc(cap(fill(tt.note, sc))) + "</p>" : "") + meta;
+  }
+  // the cash share by band: the model's central with its low-high bar, the reads of living households, and reads held in silver (D020, D151)
+  function cashCurveHTML() {
+    var C = D.charts.cash_curve, W = 760, Ht = 320, L = 46, R = 16, Tp = 14, Bt = 78, n = C.units.length, ymax = 0.9;
+    var X = function (i) { return L + (W - L - R) * (i + 0.5) / n; }, Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - v / ymax); };
+    var idx = {}; C.units.forEach(function (u, i) { idx[u.id] = i; });
+    var g = "", k;
+    for (k = 0; k <= 0.9001; k += 0.1) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(k) + '" y2="' + Y(k) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(k) + 3) + '" text-anchor="end">' + Math.round(k * 100) + "%</text>";
+    var cut = idx.B3 - 0.5;
+    g += '<line class="cut" x1="' + (L + (W - L - R) * (cut + 0.5) / n) + '" x2="' + (L + (W - L - R) * (cut + 0.5) / n) + '" y1="' + Tp + '" y2="' + (Ht - Bt) + '"/>';
+    C.refs.forEach(function (r) {
+      var x0 = X(idx[r.x0]) - (r.x0 === r.x1 ? 14 : 0), x1 = X(idx[r.x1]) + (r.x0 === r.x1 ? 14 : 0);
+      g += '<line class="ref ' + (r.src.indexOf("D020") === 0 ? "d020" : "d151") + '" x1="' + x0 + '" x2="' + x1 + '" y1="' + Y(r.v) + '" y2="' + Y(r.v) + '"><title>' + esc(r.src + ": " + FMT.pct1t(r.v)) + "</title></line>";
+    });
+    C.units.forEach(function (u, i) {
+      var x = X(i);
+      g += '<line class="rng" x1="' + x + '" x2="' + x + '" y1="' + Y(u.high) + '" y2="' + Y(u.low) + '"><title>' + esc(u.label + ": low-to-high range " + FMT.pct1t(u.low) + " to " + FMT.pct1t(u.high)) + "</title></line>";
+      [["hmrc", "m1"], ["ons", "m2"], ["estates", "m3"]].forEach(function (m) {
+        if (u[m[0]] != null) g += '<circle class="rd ' + m[1] + '" cx="' + (x + (m[1] === "m1" ? -6 : m[1] === "m3" ? 6 : 0)) + '" cy="' + Y(u[m[0]]) + '" r="3.2"><title>' + esc(u.label + " " + m[0] + ": " + FMT.pct1t(u[m[0]])) + "</title></circle>";
+      });
+      g += '<text class="xt" transform="rotate(-35 ' + x + " " + (Ht - Bt + 14) + ')" x="' + x + '" y="' + (Ht - Bt + 14) + '" text-anchor="end">' + esc(u.label) + "</text>";
+    });
+    var pts = C.units.map(function (u, i) { return X(i) + "," + Y(u.central); }).join(" ");
+    g += '<polyline class="cen" points="' + pts + '"/>';
+    C.units.forEach(function (u, i) { g += '<circle class="cp" cx="' + X(i) + '" cy="' + Y(u.central) + '" r="4"><title>' + esc(u.label + " central: " + FMT.pct1t(u.central)) + "</title></circle>"; });
+    var leg = tx("chart_legend.cash_curve") || [];
+    return '<div class="pp-chart"' + an("chart:cash_curve", "Cash share by band") + '><svg viewBox="0 0 ' + W + " " + Ht + '" role="img" aria-label="' + esc(tx("chart_legend.title")) + '">' + g + "</svg>" +
+      '<ul class="pp-leg">' + leg.map(function (l) { return '<li><i class="k-' + esc(l.k) + '"></i>' + esc(l.t) + "</li>"; }).join("") + "</ul></div>";
+  }
+  function citedHTML() {
+    return '<ul class="pp-cited">' + D.cited.map(function (c, i) { return "<li" + an("cited:" + i, c.name) + "><b>" + esc(c.name) + "</b>, " + esc(c.publisher) + ", " + esc(c.date) + ". <span class=\"pp-src\">" + esc(cap(c.status)) + ".</span></li>"; }).join("") + "</ul>";
   }
   function waterfallHTML(name, sc) {
     var tb = D.tables[name], tt = (D.texts.tables || {})[name] || {}, f = tb.cols[0].f, run = 0, max = 0, base = null, segs = [];
@@ -554,7 +618,8 @@
     });
     return '<div class="pp-wf" role="table" aria-label="' + esc(tt.title || "") + '">' + segs.map(function (x) {
       var lab = (tt.rows && tt.rows[x.r.label]) || x.r.label, sign = x.r.kind === "down" ? "\u2212" : x.r.kind === "up" ? "+" : "";
-      return '<div class="pp-wfr k-' + x.r.kind + '" role="row"' + an("wf:" + name + ":" + x.r.label, lab) + '><span class="l">' + esc(lab) + '</span>' +
+      var tagH = x.r.tag ? ' <span class="pp-tag t-' + esc(x.r.tag) + '">' + esc(tx("walk_tags." + x.r.tag)) + "</span>" : "";
+      return '<div class="pp-wfr k-' + x.r.kind + (x.r.tag ? " w-" + x.r.tag : "") + '" role="row"' + an("wf:" + name + ":" + x.r.label, lab) + '><span class="l">' + esc(lab) + tagH + '</span>' +
         '<span class="t"><i style="left:' + x.from / max * 100 + "%;width:" + Math.max((x.to - x.from) / max * 100, 0.6) + '%"></i></span>' +
         '<b class="num">' + sign + fmtv(f, x.v) + "</b>" + (tt.share ? '<small class="num">' + nf(x.v / base * 100, 1) + "%</small>" : "") + "</div>";
     }).join("") + "</div>" + (tt.note ? '<p class="pp-src pp-tnote">' + esc(cap(fill(tt.note, sc))) + "</p>" : "");
@@ -584,18 +649,24 @@
     left += '<div class="pp-claimbar">' + chip(s.evidence) + packRef(s.pack_pages) + "</div>";
     if (s.plain && s.plain.length) left += '<div class="pp-plain"><h3>In short</h3>' + s.plain.map(function (t, j) { return "<p" + an(pre + ":plain:" + j) + ">" + gl(esc(fill(t, sc))) + "</p>"; }).join("") + "</div>";
     // level 2: how we got there (waterfalls, bars, tables)
-    (s.blocks || []).forEach(function (b) {
+    var block = function (b) {
       var hd = b.heading ? "<h3 class=\"pp-sub3\">" + esc(fill(b.heading, sc)) + "</h3>" : "";
-      if (b.waterfall) left += hd + waterfallHTML(b.waterfall, sc);
-      else if (b.table) left += hd + tableHTML(b.table, sc, b.rows);
-      else if (b.bars) left += hd + bars(b.bars, sc, pre);
-      else if (b.text) left += hd + '<p class="pp-src">' + gl(esc(fill(b.text, sc))) + "</p>";
-    });
+      if (b.waterfall) return hd + waterfallHTML(b.waterfall, sc);
+      if (b.table) return hd + tableHTML(b.table, sc, b.rows);
+      if (b.bars) return hd + bars(b.bars, sc, pre);
+      if (b.chart) return hd + cashCurveHTML();
+      if (b.cited) return hd + citedHTML();
+      if (b.box) return '<div class="pp-box"' + an(pre + ":box", b.box.heading) + "><h3 class=\"pp-sub3\">" + esc(fill(b.box.heading, sc)) + "</h3>" + b.box.items.map(block).join("") + "</div>";
+      if (b.text) return hd + '<p class="pp-src">' + gl(esc(fill(b.text, sc))) + "</p>";
+      return "";
+    };
+    (s.blocks || []).forEach(function (b) { left += block(b); });
     // level 3: the data behind it
     if (s.open) left += '<div class="pp-opendata"><button class="pp-btn" data-open="' + US.i + '">Open the data \u2192</button><span class="pp-muted">' + esc(s.open.note || "") + "</span></div>";
     // level 4: the workings
     var right = '<details class="pp-why pp-work"><summary>Why these numbers, and how sure we are</summary><ul>' + s.why.map(function (w, j) { return "<li" + an(pre + ":why:" + j) + ">" + gl(esc(fill(w, sc))) + "</li>"; }).join("") + "</ul></details>" +
       act("universe_step", { release: D.meta.release, universe_step: n, label: s.label });
+    $("#pp-ustep").classList.toggle("wide", !!s.wide);
     $("#pp-ustep").innerHTML = '<div class="pp-left">' + left + "</div>" + right;
     $$("#pp-uscen button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.s === US.sc); });
     decorateAll($("#pp-ustep"));
@@ -735,6 +806,9 @@
       return { tab: S.tab, basis: S.basis, scenario: S.scenario, measure: S.measure, filters: f };
     },
     release: function () { return D ? D.meta.release : null; },
+    mapStep: mapStep,
+    plainAssumption: function (id) { var a = D.assumptions.filter(function (x) { return x.assumption_id === id; })[0]; return a ? plainEN(a) : null; },
+    ready: function () { return !!D; },
     // collaboration hooks: where is this element, what screen is this, go back to a saved screen, find an anchor on screen
     locate: locate, find: find, sig: sig, screenLabel: screenLabel, getView: getView, setView: setView
   };

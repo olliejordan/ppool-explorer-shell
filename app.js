@@ -286,7 +286,7 @@
     if (S.me) {
       bar.appendChild(h("button", { type: "button", class: "ppa-btn ppa-small ppa-cmode-btn", id: "ppa-cmode", "aria-pressed": "false", text: "+ Comment", title: "Then click any number, row, bar or paragraph", onclick: function () { setView("explorer"); setCommentMode(!S.cmode); } }));
       bar.appendChild(h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-open-threads", text: "Comments", onclick: function () { openRail("threads"); } }));
-      bar.appendChild(h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-open-ask", text: "Assistant", onclick: function () { openAsk(null); } }));
+      bar.appendChild(h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-open-ask", text: "Chat", title: "Ask the model a question, from any page", onclick: function () { openAsk(null); } }));
     }
     bar.appendChild(h("span", { class: "ppa-who", id: "ppa-who", text: who }));
     bar.appendChild(h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-signout", text: "Sign out", onclick: function () { signOut(); } }));
@@ -399,11 +399,23 @@
   }
 
   // ------------------------------------------------------------ markdown-lite (text nodes only, never HTML)
+  // [[story:N]] and [[build:N]] become small buttons that open that step; out-of-range numbers stay as plain text.
+  var STEP_MAX = { story: 12, build: 20 };
+  function stepLink(kind, n, literal) {
+    if (!(n >= 1 && n <= STEP_MAX[kind])) return literal;
+    return h("button", {
+      type: "button", class: "ppa-btn ppa-small ppa-steplink", "data-step": kind + ":" + n,
+      title: "Open this step in the Explorer", text: (kind === "story" ? "Story step " : "Build step ") + n,
+      onclick: function () { goTo(kind === "story" ? { kind: "universe_step", universe_step: n } : { kind: "build_step", build_step: n }); }
+    });
+  }
   function mdInline(text) {
-    var out = [], re = /\*\*([^*]+)\*\*|`([^`]+)`/g, last = 0, m;
+    var out = [], re = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[(story|build):(\d{1,3})\]\]/g, last = 0, m;
     while ((m = re.exec(text))) {
       if (m.index > last) out.push(text.slice(last, m.index));
-      out.push(m[1] !== undefined ? h("strong", { text: m[1] }) : h("code", { text: m[2] }));
+      if (m[1] !== undefined) out.push(h("strong", { text: m[1] }));
+      else if (m[2] !== undefined) out.push(h("code", { text: m[2] }));
+      else out.push(stepLink(m[3], Number(m[4]), m[0]));
       last = re.lastIndex;
     }
     if (last < text.length) out.push(text.slice(last));
@@ -447,7 +459,26 @@
     else { t.kind = "general"; t.label = "The Explorer"; }
     return t;
   }
+  // A comment made on an earlier release points at the step numbers of that release. The Explorer's texts.step_remap says which steps moved
+  // (a step was inserted at 4 in v1.3.1); this reads that rule through PPExplorer.mapStep, so the pin opens the step that now holds the content.
+  function mapTarget(t) {
+    if (!t || t._m || typeof PX().mapStep !== "function" || !PX().ready()) return t;   // the Explorer may not be mounted yet: map later
+    var o = {}, k, rel = t.release, mp = function (n) { return PX().mapStep(rel, n); };
+    for (k in t) o[k] = t[k];
+    o._m = true;
+    if (o.universe_step) o.universe_step = mp(o.universe_step);
+    var pre = function (x) { return typeof x === "string" ? x.replace(/^u:(\d+)/, function (m, n) { return "u:" + mp(n); }) : x; };
+    o.sig = pre(o.sig); o.a = pre(o.a);
+    if (o.view && o.view.tab === "universe" && o.view.step > 0) { var v = {}; for (k in o.view) v[k] = o.view[k]; v.step = mp(v.step); o.view = v; }
+    return o;
+  }
+  function mapItems() {
+    var late = false;
+    S.items = S.items.map(function (it) { if (it.target && !it.target._m) { var m = mapTarget(it.target); if (m !== it.target) { late = true; var o = {}, k; for (k in it) o[k] = it[k]; o.target = m; return o; } } return it; });
+    return late;
+  }
   function goTo(t) {
+    t = mapTarget(t);
     if (!t) return;
     setView("explorer");
     var v = t.view;
@@ -507,6 +538,7 @@
     });
   }
   function onExplorerRender() {
+    if (S.items.length && mapItems()) refreshBadges();   // comments loaded before the Explorer mounted are mapped to today's step numbers now
     schedulePins();
     if (S.rail.open && S.rail.tab === "threads") renderThreads();
     var from = $("ppa-ask-from");
@@ -557,7 +589,7 @@
   function drawRailTabs() {
     var host = $("ppa-rail-tabs"), n = S.items.filter(isOpen).length;
     clear(host);
-    [["threads", "Comments" + (n ? " (" + n + ")" : "")], ["ask", "Assistant"]].forEach(function (t) {
+    [["threads", "Comments" + (n ? " (" + n + ")" : "")], ["ask", "Chat"]].forEach(function (t) {
       host.appendChild(h("button", {
         type: "button", id: "ppa-rtab-" + t[0], class: "ppa-rtab" + (S.rail.tab === t[0] ? " ppa-rtab-on" : ""), role: "tab",
         "aria-selected": S.rail.tab === t[0] ? "true" : "false", text: t[1], onclick: function () { openRail(t[0]); }
@@ -575,13 +607,13 @@
     return s;
   }
   function loadConversation(uid) {
-    return rest("question_log", "?select=id,question,answer,target,conversation_id&asked_by=eq." + encodeURIComponent(uid) + "&order=id.desc&limit=30").then(function (rows) {
+    return rest("question_log", "?select=id,question,answer,target,conversation_id,model,cost_usd&asked_by=eq." + encodeURIComponent(uid) + "&order=id.desc&limit=30").then(function (rows) {
       var cid = null;
       rows.forEach(function (r) { if (!cid && r.conversation_id) cid = r.conversation_id; });
       if (!cid) return;
       S.conv = cid;
       S.answers = rows.filter(function (r) { return r.conversation_id === cid && r.answer; }).reverse().map(function (r) {
-        return { q: r.question, a: r.answer, from: targetLine(r.target), target: r.target };
+        return { q: r.question, a: r.answer, from: targetLine(r.target), target: r.target, release: null, model: r.model, cost: r.cost_usd, tools: null };
       });
     }).catch(function () {});
   }
@@ -595,7 +627,7 @@
     var d = $("ppa-drawer");
     clear(d);
     var max = C.ASK_MAX_CHARS || 2000;
-    var box = h("textarea", { id: "ppa-ask-text", rows: "3", maxlength: String(max), placeholder: "Ask about the model, an assumption, or what you are looking at" });
+    var box = h("textarea", { id: "ppa-ask-text", rows: "3", maxlength: String(max), placeholder: "Ask about the model, an assumption, or what you are looking at. Enter sends; Shift+Enter starts a new line." });
     var count = h("span", { class: "ppa-count", text: "0 / " + max });
     var status = h("p", { class: "ppa-msg", id: "ppa-ask-status", role: "status" });
     var quota = h("p", { class: "ppa-quota", id: "ppa-ask-quota" });
@@ -603,9 +635,13 @@
     var send = h("button", { type: "button", class: "ppa-btn ppa-primary", id: "ppa-ask-send", text: "Ask" });
     var from = h("span", { id: "ppa-ask-from", text: targetLine(S.askTarget || screenTarget()) });
     box.addEventListener("input", function () { count.textContent = box.value.length + " / " + max; });
-    box.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send.click(); });
+    box.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.isComposing || e.shiftKey) return;
+      e.preventDefault();
+      if (!send.disabled) send.click();
+    });
     d.appendChild(h("div", { class: "ppa-drawer-head" }, [
-      h("h2", { text: "Ask about the model" }),
+      h("h2", { text: "Chat" }),
       h("div", { class: "ppa-row" }, [
         h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-ask-new", text: "New conversation", onclick: function () { S.conv = null; S.answers = []; S.askTarget = null; renderAsk(); } }),
         h("button", { type: "button", class: "ppa-btn ppa-small", id: "ppa-ask-close", text: "Close", onclick: closeDrawer })
@@ -640,7 +676,8 @@
         send.disabled = false;
         if (wait.parentNode) wait.parentNode.removeChild(wait);
         if (r.ok && r.body.answer) {
-          S.answers.push({ q: q, a: r.body.answer, from: targetLine(target), target: target, truncated: !!r.body.truncated });
+          S.answers.push({ q: q, a: r.body.answer, from: targetLine(target), target: target, truncated: !!r.body.truncated,
+            release: r.body.release, model: r.body.model, cost: r.body.cost_usd, tools: r.body.tool_calls });
           box.value = ""; count.textContent = "0 / " + max;
           status.textContent = "";
           paintAnswers(answers);
@@ -656,6 +693,16 @@
     var n = rem.effective !== undefined ? rem.effective : Math.min(rem.user, rem.total);
     el.textContent = n + (n === 1 ? " question" : " questions") + " left this month";
   }
+  // release · model · cost · lookups, from the answer's response (reloaded answers carry model and cost only)
+  function answerFooter(a) {
+    var bits = [];
+    if (a.release) bits.push(String(a.release));
+    if (a.model) bits.push(String(a.model));
+    var c = Number(a.cost);
+    if (a.cost !== null && a.cost !== undefined && a.cost !== "" && isFinite(c)) bits.push("$" + (c >= 0.01 ? c.toFixed(2) : c.toFixed(3)));
+    if (typeof a.tools === "number" && a.tools > 0) bits.push(a.tools + (a.tools === 1 ? " lookup" : " lookups"));
+    return bits.length ? h("p", { class: "ppa-meta", text: bits.join(" · ") }) : null;
+  }
   function paintAnswers(el) {
     clear(el);
     if (!S.answers.length) {
@@ -668,6 +715,7 @@
         h("p", { class: "ppa-q", text: a.q }),
         ans,
         a.truncated ? h("p", { class: "ppa-note", text: "The answer was cut at the length limit." }) : null,
+        answerFooter(a),
         h("div", { class: "ppa-qa-foot" }, [
           h("button", { type: "button", class: "ppa-btn ppa-link ppa-small ppa-goto", text: "From: " + a.from, title: "Go to that view", onclick: function () { goTo(a.target); } }),
           h("button", { type: "button", class: "ppa-btn ppa-link ppa-small ppa-tocomment", text: "Raise as a comment", onclick: function () {
@@ -794,7 +842,7 @@
         h("ol", {}, [
           h("li", { text: "Read The story, one step at a time. Each step has the claim, a short explanation, the numbers and a way into the data." }),
           h("li", { text: "To comment, press + Comment at the top, then click the number, row, bar or paragraph you mean." }),
-          h("li", { text: "To ask a question, open Assistant. It can see which screen you are on and remembers the conversation." })
+          h("li", { text: "To ask a question, open Chat. It can see which screen you are on and remembers the conversation." })
         ])
       ]));
       return;
@@ -890,7 +938,7 @@
       rest("item_comments", "?select=*&order=id.asc").catch(function () { return null; }),
       rest("item_resolutions", "?select=*").catch(function () { return null; })
     ]).then(function (r) {
-      S.items = r[0]; S.decisions = r[1]; S.history = r[2]; S.replies = r[3];
+      S.items = r[0].map(function (it) { var o = {}, k; for (k in it) o[k] = it[k]; o.target = mapTarget(it.target); return o; }); S.decisions = r[1]; S.history = r[2]; S.replies = r[3];
       S.collab = Array.isArray(r[5]) && Array.isArray(r[6]);
       S.comments = S.collab ? r[5] : []; S.resolutions = S.collab ? r[6] : [];
       S.members = {};
