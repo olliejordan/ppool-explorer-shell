@@ -54,6 +54,7 @@
     dec1: function (v) { return nf(v, 1); },
     bn0: function (v) { return sg(v) + "\u00a3" + NF.format(Math.round(Math.abs(v) / 1000)) + "bn"; },
     bn1: function (v) { return sg(v) + "\u00a3" + nf(Math.abs(v) / 1000, 1) + "bn"; },
+    pcts: function (v) { var a = Math.abs(v) * 100; return sg(v) + nf(a, a >= 1 ? 1 : a >= 0.1 ? 2 : 3) + "%"; },   // a share with enough decimals to show a small one
     pct1t: function (v) { return sg(v) + nf(Math.abs(v) * 100, 1).replace(/\.0$/, "") + "%"; },
     x2: function (v) { return nf(v, 2) + "\u00d7"; },
     num3: function (v) { return String(Math.round(v * 1000) / 1000); },
@@ -118,15 +119,25 @@
   function T() { return D.texts; }
   function tx(path) { var o = D.texts, p = path.split("."); for (var i = 0; i < p.length; i++) { if (o == null) return ""; o = o[p[i]]; } return o == null ? "" : o; }
 
-  // Comment pins are stored against a story step number and the release they were made on. texts.step_remap says which steps moved when a step was inserted:
-  // a target made on a release earlier than before_release, at step from_step or later, opens the step shift places on.
+  // Comment pins are stored against a story step number, the release they were made on and (since the second insertion) a step layout mark.
+  // texts.step_remap lists the insertions in order. A rule with before_release moves a pin made on an earlier release; a rule with before_layout moves a pin
+  // made before that layout (a pin with no mark is layout 1). A pin at from_step or later opens the step shift places on.
   function relNum(r) { var m = /^v(\d+)\.(\d+)(?:\.(\d+))?/.exec(r || ""); return m ? [+m[1], +m[2], +(m[3] || 0)] : null; }
   function relBefore(a, b) { for (var i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] < b[i]; } return false; }
-  function mapStep(release, n) {
+  function mapStep(release, n, layout) {
     n = +n;
     if (!D) return n;
-    var r = T().step_remap, a = relNum(release), b = r ? relNum(r.before_release) : null;
-    return (r && a && b && n >= r.from_step && relBefore(a, b)) ? n + r.shift : n;
+    var rules = T().step_remap, a = relNum(release), lay = layout == null || isNaN(+layout) ? 1 : +layout;
+    if (!rules) return n;
+    if (!Array.isArray(rules)) rules = [rules];
+    var out = n;
+    rules.forEach(function (r) {
+      var hit = out >= r.from_step;
+      if (r.before_release) { var b = relNum(r.before_release); hit = hit && !!a && !!b && relBefore(a, b); }
+      if (r.before_layout != null) hit = hit && lay < r.before_layout;
+      if (hit) out += r.shift;
+    });
+    return out;
   }
 
   // ------------------------------------------------------------------ dimensions
@@ -560,6 +571,10 @@
       return i === wy ? "" : "<th" + an("t:" + name + ":c:" + i, hd) + ">" + esc(hd) + "</th>";
     }).join("") + "</tr>";
     var body = tb.rows.filter(function (r) { return !only || only.indexOf(r.label) >= 0; }).map(function (r) {
+      if (r.head) {   // a heading row that says in plain words what the group below it is
+        var hl = (tt.rows && tt.rows[r.label]) || r.label;
+        return '<tr class="grp-head"><th colspan="' + (cols.length + 1) + '"' + an("t:" + name + ":h:" + r.label, hl) + ">" + esc(fill(hl, sc)) + "</th></tr>";
+      }
       var lab = (tt.rows && tt.rows[r.label]) || (r.label === "total" ? tx("total_label") : r.label), v = rowsOf(r);
       var rcls = (r.tot ? " tot" : "") + (r.mark ? " mark" : "") + (r.tag && !tt.tags ? " w-" + r.tag : "");
       var pill = r.tag && tt.tags && tt.tags[r.tag] ? ' <span class="pp-tag t-' + esc(r.tag) + '">' + esc(fill(tt.tags[r.tag], sc)) + "</span>" : "";
@@ -601,6 +616,127 @@
     var leg = tx("chart_legend.cash_curve") || [];
     return '<div class="pp-chart"' + an("chart:cash_curve", "Cash share by band") + '><svg viewBox="0 0 ' + W + " " + Ht + '" role="img" aria-label="' + esc(tx("chart_legend.title")) + '">' + g + "</svg>" +
       '<ul class="pp-leg">' + leg.map(function (l) { return '<li><i class="k-' + esc(l.k) + '"></i>' + esc(l.t) + "</li>"; }).join("") + "</ul></div>";
+  }
+
+  // ------------------------------------------------------------------ charts (numbers in D.charts, wording in texts.chart_legend)
+  function niceStep(span, n) { var raw = span / n, p = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), m = raw / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
+  function cnt(v) { return v >= 1e6 ? nf(v / 1e6, 1) + "m" : v >= 1e4 ? NF.format(Math.round(v / 1000)) + "k" : NF.format(Math.round(v)); }
+  function chartFrame(name, label, W, Ht, svg, sc, legend) {
+    var LG = tx("chart_legend." + name) || {};
+    return '<div class="pp-chart"' + an("chart:" + name, label) + '><svg viewBox="0 0 ' + W + " " + Ht + '" role="img" aria-label="' + esc(fill(LG.title, sc)) + '">' + svg + "</svg>" +
+      (legend && legend.length ? '<ul class="pp-leg">' + legend.map(function (l) { return '<li><i class="k-' + esc(l.k) + '"></i>' + esc(fill(l.t, sc)) + "</li>"; }).join("") + "</ul>" : "") +
+      (LG.note ? '<p class="pp-src pp-tnote">' + esc(fill(LG.note, sc)) + "</p>" : "") + "</div>";
+  }
+  function axisCaps(LG, W, Ht, L, Bt, sc) {
+    return (LG.x ? '<text class="ax" x="' + (L + (W - L) / 2) + '" y="' + (Ht - 6) + '" text-anchor="middle">' + esc(fill(LG.x, sc)) + "</text>" : "") +
+      (LG.y ? '<text class="ax" transform="rotate(-90 12 ' + ((Ht - Bt) / 2) + ')" x="12" y="' + ((Ht - Bt) / 2) + '" text-anchor="middle">' + esc(fill(LG.y, sc)) + "</text>" : "");
+  }
+  // line chart: household total wealth at each percentile (linear scale, so the climb at the top shows)
+  function wealthCurveHTML(sc) {
+    var C = D.charts.wealth_curve, LG = tx("chart_legend.wealth_curve") || {}, W = 760, Ht = 330, L = 70, R = 22, Tp = 18, Bt = 54;
+    var ys = C.points.map(function (p) { return p[1]; }), ymax = Math.max.apply(null, ys), ymin = Math.min(0, Math.min.apply(null, ys));
+    var st = niceStep(ymax - ymin, 6), top = Math.ceil(ymax / st) * st;
+    var X = function (p) { return L + (W - L - R) * (p - 1) / 98; }, Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - (v - ymin) / (top - ymin)); };
+    var g = "", k, i;
+    for (k = 0; k <= top + st / 2; k += st) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(k) + '" y2="' + Y(k) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(k) + 3) + '" text-anchor="end">' + FMT.money(k) + "</text>";
+    [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 99].forEach(function (p) { g += '<text class="yt" x="' + X(p) + '" y="' + (Ht - Bt + 14) + '" text-anchor="middle">' + p + "</text>"; });
+    var line = C.points.map(function (p) { return X(p[0]) + "," + Y(p[1]); }).join(" ");
+    g += '<polygon class="ar" points="' + X(1) + "," + Y(0) + " " + line + " " + X(99) + "," + Y(0) + '"/><polyline class="cen" points="' + line + '"/>';
+    var pt = {}; C.points.forEach(function (p) { pt[p[0]] = p[1]; });
+    (C.marks || []).forEach(function (p) {
+      var x = X(p), y = Y(pt[p]), lab = p + (p === 50 ? "th (the middle household): " : "th: ") + FMT.money(pt[p]), left = true;
+      g += '<circle class="cp" cx="' + x + '" cy="' + y + '" r="4"><title>' + esc(lab) + '</title></circle><text class="vl" x="' + (left ? x - 8 : x + 8) + '" y="' + (y - 9) + '" text-anchor="' + (left ? "end" : "start") + '">' + esc(lab) + "</text>";
+    });
+    g += axisCaps(LG, W, Ht, L, Bt, sc);
+    return chartFrame("wealth_curve", "Wealth curve", W, Ht, g, sc, null);
+  }
+  // stacked bars: each tenth's wealth by component (below the line where a component is negative)
+  function decileStackHTML(sc) {
+    var C = D.charts.ons_deciles, LG = tx("chart_legend.ons_deciles") || {}, W = 760, Ht = 340, L = 70, R = 16, Tp = 22, Bt = 56, n = C.deciles.length;
+    var pos = C.deciles.map(function (d) { return C.parts.reduce(function (t, p) { return t + Math.max(d[p.k], 0); }, 0); });
+    var neg = C.deciles.map(function (d) { return C.parts.reduce(function (t, p) { return t + Math.min(d[p.k], 0); }, 0); });
+    var ymax = Math.max.apply(null, pos), ymin = Math.min.apply(null, neg), st = niceStep(ymax - ymin, 5), top = Math.ceil(ymax / st) * st, bot = Math.floor(ymin / st) * st;
+    var Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - (v - bot) / (top - bot)); }, bw = (W - L - R) / n, g = "", k;
+    for (k = bot; k <= top + st / 2; k += st) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(k) + '" y2="' + Y(k) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(k) + 3) + '" text-anchor="end">' + FMT.bn(k) + "</text>";
+    C.deciles.forEach(function (d, i) {
+      var x = L + bw * i + bw * 0.17, w = bw * 0.66, up = 0, dn = 0;
+      C.parts.forEach(function (p) {
+        var v = d[p.k], y0, y1;
+        if (v >= 0) { y0 = up; y1 = up + v; up = y1; } else { y1 = dn; y0 = dn + v; dn = y0; }
+        g += '<rect class="b-' + esc(p.k) + '" x="' + x + '" y="' + Y(y1) + '" width="' + w + '" height="' + Math.max(Y(y0) - Y(y1), 0.5) + '"><title>' + esc(d.label + ": " + p.label + " " + FMT.bn(v)) + "</title></rect>";
+      });
+      g += '<text class="vl" x="' + (x + w / 2) + '" y="' + (Y(up) - 4) + '" text-anchor="middle">' + FMT.bn(d.total) + '</text><text class="yt" x="' + (x + w / 2) + '" y="' + (Ht - Bt + 14) + '" text-anchor="middle">' + esc(d.label) + "</text>";
+    });
+    g += '<line class="zero" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' + axisCaps(LG, W, Ht, L, Bt, sc);
+    return chartFrame("ons_deciles", "Wealth by tenth of households", W, Ht, g, sc, (LG.parts || []).map(function (p) { return { k: "b-" + p.k, t: p.t }; }));
+  }
+  // bars: the share of all wealth held by each tenth
+  function decileShareHTML(sc) {
+    var C = D.charts.ons_deciles, LG = tx("chart_legend.ons_decile_share") || {}, W = 760, Ht = 300, L = 56, R = 16, Tp = 22, Bt = 56, n = C.deciles.length;
+    var ymax = Math.max.apply(null, C.deciles.map(function (d) { return d.share; })), st = niceStep(ymax, 5), top = Math.ceil(ymax / st) * st;
+    var Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - v / top); }, bw = (W - L - R) / n, g = "", k;
+    for (k = 0; k <= top + st / 2; k += st) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(k) + '" y2="' + Y(k) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(k) + 3) + '" text-anchor="end">' + FMT.pct0(k) + "</text>";
+    C.deciles.forEach(function (d, i) {
+      var x = L + bw * i + bw * 0.17, w = bw * 0.66;
+      g += '<rect class="' + (i === n - 1 ? "b-top" : "b-share") + '" x="' + x + '" y="' + Y(d.share) + '" width="' + w + '" height="' + (Y(0) - Y(d.share)) + '"><title>' + esc(d.label + ": " + FMT.pct1(d.share)) + '</title></rect><text class="vl" x="' + (x + w / 2) + '" y="' + (Y(d.share) - 4) + '" text-anchor="middle">' + FMT.pct1(d.share) + '</text><text class="yt" x="' + (x + w / 2) + '" y="' + (Ht - Bt + 14) + '" text-anchor="middle">' + esc(d.label) + "</text>";
+    });
+    g += axisCaps(LG, W, Ht, L, Bt, sc);
+    return chartFrame("ons_decile_share", "Share of wealth by tenth", W, Ht, g, sc, null);
+  }
+  // grouped bars: each band's share of the UK total for four measures, then the GBP 3m+ subtotal
+  function bandSharesHTML(sc) {
+    var C = D.charts.band_shares, LG = tx("chart_legend.band_shares") || {}, W = 780, Ht = 350, L = 56, R = 14, Tp = 24, Bt = 86, G = C.bands.length + 1, M = C.measures.length;
+    var groups = C.bands.map(function (b, j) { return { label: b.label, v: C.v[sc].map(function (m) { return m[j]; }) }; }).concat([{ label: C.core.label, v: C.core.v[sc], core: true }]);
+    var Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - v); }, gw = (W - L - R) / G, g = "", k;
+    for (k = 0; k <= 1.0001; k += 0.2) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(k) + '" y2="' + Y(k) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(k) + 3) + '" text-anchor="end">' + FMT.pct0(k) + "</text>";
+    g += '<line class="cut" x1="' + (L + gw * (G - 1)) + '" x2="' + (L + gw * (G - 1)) + '" y1="' + Tp + '" y2="' + (Ht - Bt) + '"/>';
+    groups.forEach(function (gr, i) {
+      var bw = gw * 0.8 / M, x0 = L + gw * i + gw * 0.1;
+      gr.v.forEach(function (v, m) {
+        var x = x0 + bw * m, id = C.measures[m].id;
+        g += '<rect class="m-' + esc(id) + '" x="' + x + '" y="' + Y(v) + '" width="' + (bw - 1) + '" height="' + Math.max(Y(0) - Y(v), 0.5) + '"><title>' + esc(gr.label + ", " + C.measures[m].label + ": " + FMT.pcts(v)) + "</title></rect>";
+        if (m === 1 || gr.core) g += '<text class="vs" x="' + (x + (bw - 1) / 2) + '" y="' + (Y(v) - 3) + '" text-anchor="middle">' + (v >= 0.1 ? FMT.pct0(v) : FMT.pct1(v)) + "</text>";
+      });
+      g += '<text class="xt" transform="rotate(-35 ' + (L + gw * (i + 0.5)) + " " + (Ht - Bt + 14) + ')" x="' + (L + gw * (i + 0.5)) + '" y="' + (Ht - Bt + 14) + '" text-anchor="end">' + esc(gr.label) + "</text>";
+    });
+    return chartFrame("band_shares", "Band shares", W, Ht, g, sc, (LG.measures || []).map(function (m) { return { k: "m-" + m.k, t: m.t }; }));
+  }
+  // lines and markers on ratio (log) scales: households with at least each level of net assets
+  function hhCurveHTML(sc) {
+    var C = D.charts.hh_curve, LG = tx("chart_legend.hh_curve") || {}, W = 780, Ht = 360, L = 74, R = 40, Tp = 20, Bt = 56, g = "", i;
+    var lv = C.levels, lg = function (v) { return Math.log(v) / Math.LN10; };
+    var all = [].concat(C.model.low, C.model.high, C.model.central, C.was.central, C.wtc.central, C.was[sc], C.wtc[sc]).filter(function (v) { return v != null && v > 0; });
+    var lo = Math.floor(lg(Math.min.apply(null, all))), hi = Math.ceil(lg(Math.max.apply(null, all))), x0 = lg(lv[0].x) - 0.12, x1 = lg(lv[lv.length - 1].x) + 0.12;
+    var X = function (x) { return L + (W - L - R) * (lg(x) - x0) / (x1 - x0); }, Y = function (v) { return Tp + (Ht - Tp - Bt) * (1 - (lg(v) - lo) / (hi - lo)); };
+    for (i = lo; i <= hi; i++) g += '<line class="gl" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(Math.pow(10, i)) + '" y2="' + Y(Math.pow(10, i)) + '"/><text class="yt" x="' + (L - 6) + '" y="' + (Y(Math.pow(10, i)) + 3) + '" text-anchor="end">' + cnt(Math.pow(10, i)) + "</text>";
+    lv.forEach(function (l) { g += '<line class="gl" x1="' + X(l.x) + '" x2="' + X(l.x) + '" y1="' + Tp + '" y2="' + (Ht - Bt) + '" style="opacity:.5"/><text class="yt" x="' + X(l.x) + '" y="' + (Ht - Bt + 14) + '" text-anchor="middle">' + esc(l.label) + "</text>"; });
+    var pts = function (arr) { return arr.map(function (v, j) { return X(lv[j].x) + "," + Y(v); }).join(" "); };
+    g += '<polyline class="lo" points="' + pts(C.model.low) + '"/><polyline class="hi" points="' + pts(C.model.high) + '"/><polyline class="cen" points="' + pts(C.model[sc]) + '"/>';
+    C.model[sc].forEach(function (v, j) {
+      var x = X(lv[j].x), y = Y(v);
+      g += '<circle class="cp" cx="' + x + '" cy="' + y + '" r="4"><title>' + esc(lv[j].label + ": " + NF.format(Math.round(v))) + '</title></circle>';
+    });
+    C.was[sc].forEach(function (v, j) {
+      if (v == null) return;
+      var x = X(lv[j].x), y = Y(v), same = Math.abs(v - C.model[sc][j]) / C.model[sc][j] < 0.001;
+      g += '<circle class="mk-was" cx="' + x + '" cy="' + y + '" r="6.5"><title>' + esc(lv[j].label + ", survey alone: " + NF.format(Math.round(v))) + "</title></circle>";
+      if (!same) g += '<text class="vl" x="' + (x - 10) + '" y="' + (y + 16) + '" text-anchor="end">' + cnt(v) + "</text>";
+    });
+    C.wtc[sc].forEach(function (v, j) {
+      if (v == null) return;
+      var x = X(lv[j].x), y = Y(v);
+      g += '<rect class="mk-wtc" x="' + (x - 5) + '" y="' + (y - 5) + '" width="10" height="10"><title>' + esc(lv[j].label + ", Wealth Tax Commission-based: " + NF.format(Math.round(v))) + '</title></rect><text class="vl" x="' + (x + 10) + '" y="' + (y - 5) + '">' + cnt(v) + "</text>";
+    });
+    g += axisCaps(LG, W, Ht, L, Bt, sc);
+    return chartFrame("hh_curve", "Households above each wealth level", W, Ht, g, sc, LG.series);
+  }
+  function chartHTML(name, sc) {
+    if (name === "wealth_curve") return wealthCurveHTML(sc);
+    if (name === "ons_deciles") return decileStackHTML(sc);
+    if (name === "ons_decile_share") return decileShareHTML(sc);
+    if (name === "band_shares") return bandSharesHTML(sc);
+    if (name === "hh_curve") return hhCurveHTML(sc);
+    return cashCurveHTML();
   }
   function citedHTML() {
     return '<ul class="pp-cited">' + D.cited.map(function (c, i) { return "<li" + an("cited:" + i, c.name) + "><b>" + esc(c.name) + "</b>, " + esc(c.publisher) + ", " + esc(c.date) + ". <span class=\"pp-src\">" + esc(cap(c.status)) + ".</span></li>"; }).join("") + "</ul>";
@@ -654,7 +790,7 @@
       if (b.waterfall) return hd + waterfallHTML(b.waterfall, sc);
       if (b.table) return hd + tableHTML(b.table, sc, b.rows);
       if (b.bars) return hd + bars(b.bars, sc, pre);
-      if (b.chart) return hd + cashCurveHTML();
+      if (b.chart) return hd + chartHTML(b.chart, sc);
       if (b.cited) return hd + citedHTML();
       if (b.box) return '<div class="pp-box"' + an(pre + ":box", b.box.heading) + "><h3 class=\"pp-sub3\">" + esc(fill(b.box.heading, sc)) + "</h3>" + b.box.items.map(block).join("") + "</div>";
       if (b.text) return hd + '<p class="pp-src">' + gl(esc(fill(b.text, sc))) + "</p>";

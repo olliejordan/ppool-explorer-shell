@@ -269,3 +269,23 @@ details.pp-as p{margin:6px 0 0;color:var(--pp-muted);max-width:68ch}
 .pp-mini tr.tot .pp-why-line{color:var(--pp-muted);font-weight:400}
 .pp-wfr{grid-template-columns:minmax(160px,300px) minmax(80px,1fr) 96px 52px}
 .pp-mini td.stx{text-align:left;white-space:normal;font-variant-numeric:normal;min-width:90px}
+
+/* charts added for the ONS page, the wealth-by-band step and the bank check (RUN_EXPLORER_CHANGES) */
+.pp-chart .ax{fill:var(--pp-muted);font-size:10.5px}
+.pp-chart .vl{fill:var(--pp-fg);font-size:10px;font-variant-numeric:tabular-nums}
+.pp-chart .vs{fill:var(--pp-fg);font-size:8.5px;font-variant-numeric:tabular-nums}
+.pp-chart .ar{fill:var(--pp-callout);stroke:none}
+.pp-chart .zero{stroke:var(--pp-muted);stroke-width:1}
+.pp-chart .b-property{fill:var(--pp-forest)}.pp-chart .b-financial{fill:var(--pp-gold)}.pp-chart .b-physical{fill:var(--pp-green2)}.pp-chart .b-pension{fill:var(--pp-muted)}
+.pp-chart .b-share{fill:var(--pp-green2)}.pp-chart .b-top{fill:var(--pp-gold)}
+.pp-chart .m-hh{fill:var(--pp-gold)}.pp-chart .m-net{fill:var(--pp-forest)}.pp-chart .m-ta{fill:var(--pp-green2)}.pp-chart .m-wider{fill:var(--pp-muted)}
+.pp-chart .lo,.pp-chart .hi{fill:none;stroke:var(--pp-gold);stroke-width:1.5;stroke-dasharray:5 3}
+.pp-chart .mk-was{fill:var(--pp-panel);stroke:var(--pp-loss);stroke-width:2.5}
+.pp-chart .mk-wtc{fill:var(--pp-gold);stroke:var(--pp-panel);stroke-width:1}
+.pp-leg i.k-b-property,.pp-leg i.k-m-net{background:var(--pp-forest)}.pp-leg i.k-b-financial,.pp-leg i.k-m-hh{background:var(--pp-gold)}
+.pp-leg i.k-b-physical,.pp-leg i.k-m-ta{background:var(--pp-green2)}.pp-leg i.k-b-pension,.pp-leg i.k-m-wider{background:var(--pp-muted)}
+.pp-leg i.k-model{background:var(--pp-forest);height:3px}.pp-leg i.k-was{background:transparent;border:2.5px solid var(--pp-loss);border-radius:50%;width:9px;height:9px}
+.pp-leg i.k-wtc{background:var(--pp-gold);width:10px;height:10px;border-radius:1px}
+.pp-mini tr.grp-head th{background:var(--pp-goldsoft);color:var(--pp-fg);text-align:left;font-size:12.5px;font-weight:700;padding:9px 10px;white-space:normal;line-height:1.35;border-top:2px solid var(--pp-gold)}
+.pp-chart .pp-leg{margin:10px 0 6px}
+.pp-chart .pp-tnote{margin-top:8px}

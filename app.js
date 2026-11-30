@@ -316,6 +316,8 @@
 
   // ------------------------------------------------------------ targets and badges
   var CTX_KEYS = ["release", "label", "basis", "scenario", "measure", "assumption_id", "build_step", "universe_step"];
+  // The step layout of the page a comment was made on (data.meta.step_layout). Pins made before the layout mark existed have none, which the remap reads as layout 1.
+  function layoutNow() { var n = S.meta && S.meta.step_layout; return typeof n === "number" ? n : undefined; }
   function makeTarget(kind, ctx) {
     var t = { kind: kind };
     CTX_KEYS.forEach(function (k) { if (ctx && ctx[k] !== undefined && ctx[k] !== null && ctx[k] !== "") t[k] = ctx[k]; });
@@ -328,6 +330,7 @@
       t.filters = f;
     }
     if (!t.release) t.release = (S.meta && S.meta.release) || "unknown";
+    if (layoutNow() !== undefined) t.layout = layoutNow();
     return t;
   }
   function targetKey(t) {
@@ -400,13 +403,13 @@
 
   // ------------------------------------------------------------ markdown-lite (text nodes only, never HTML)
   // [[story:N]] and [[build:N]] become small buttons that open that step; out-of-range numbers stay as plain text.
-  var STEP_MAX = { story: 12, build: 20 };
+  var STEP_MAX = { story: 13, build: 20 };
   function stepLink(kind, n, literal) {
     if (!(n >= 1 && n <= STEP_MAX[kind])) return literal;
     return h("button", {
       type: "button", class: "ppa-btn ppa-small ppa-steplink", "data-step": kind + ":" + n,
       title: "Open this step in the Explorer", text: (kind === "story" ? "Story step " : "Build step ") + n,
-      onclick: function () { goTo(kind === "story" ? { kind: "universe_step", universe_step: n } : { kind: "build_step", build_step: n }); }
+      onclick: function () { goTo(kind === "story" ? { kind: "universe_step", universe_step: n, release: S.meta && S.meta.release, layout: layoutNow() } : { kind: "build_step", build_step: n }); }
     });
   }
   function mdInline(text) {
@@ -455,15 +458,17 @@
   function canAnchor() { return typeof PX().locate === "function" && typeof PX().find === "function"; }
   function screenTarget() {
     var t = { kind: "screen", release: (S.meta && S.meta.release) || "unknown" };
+    if (layoutNow() !== undefined) t.layout = layoutNow();
     if (typeof PX().screenLabel === "function") { t.label = PX().screenLabel(); t.sig = PX().sig(); t.view = PX().getView(); }
     else { t.kind = "general"; t.label = "The Explorer"; }
     return t;
   }
   // A comment made on an earlier release points at the step numbers of that release. The Explorer's texts.step_remap says which steps moved
-  // (a step was inserted at 4 in v1.3.1); this reads that rule through PPExplorer.mapStep, so the pin opens the step that now holds the content.
+  // (a step was inserted at 4 in v1.3.1, and another at 2 in the same release tag, marked by the step layout); this reads that rule through
+  // PPExplorer.mapStep (release, step, layout), so the pin opens the step that now holds the content.
   function mapTarget(t) {
     if (!t || t._m || typeof PX().mapStep !== "function" || !PX().ready()) return t;   // the Explorer may not be mounted yet: map later
-    var o = {}, k, rel = t.release, mp = function (n) { return PX().mapStep(rel, n); };
+    var o = {}, k, rel = t.release, mp = function (n) { return PX().mapStep(rel, n, t.layout); };
     for (k in t) o[k] = t[k];
     o._m = true;
     if (o.universe_step) o.universe_step = mp(o.universe_step);
@@ -561,7 +566,7 @@
       e.preventDefault(); e.stopPropagation();
       var loc = PX().locate(e.target);
       if (!loc) { toast("Click a number, a row, a bar or a paragraph."); return; }
-      openComment({ kind: "anchor", release: (S.meta && S.meta.release) || "unknown", a: loc.a, sig: loc.sig, label: loc.label, quote: loc.quote, view: loc.view }, loc.el);
+      openComment({ kind: "anchor", release: (S.meta && S.meta.release) || "unknown", layout: layoutNow(), a: loc.a, sig: loc.sig, label: loc.label, quote: loc.quote, view: loc.view }, loc.el);
     }, true);
     host.addEventListener("mouseover", function (e) {
       if (!S.cmode) return;
